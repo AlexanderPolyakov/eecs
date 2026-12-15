@@ -150,36 +150,37 @@ inline SparseSet<std::remove_const_t<ComponentType>>* registry_get(const Registr
 }
 
 template<typename Callable, typename... ComponentTypes, std::size_t... Is>
-void query_components_impl(Registry& registry, EntityId eid, Callable func, const std::tuple<ComponentId<ComponentTypes>...>& args_tuple,
+bool query_components_impl(Registry& registry, EntityId eid, Callable func, const std::tuple<ComponentId<ComponentTypes>...>& args_tuple,
         std::index_sequence<Is...>)
 {
     // If no components were requested, there's nothing to do.
     if constexpr (sizeof...(ComponentTypes) == 0)
-        return;
+        return false;
 
     std::tuple<SparseSet<std::remove_const_t<ComponentTypes>>*...> componentSets = { registry_get<ComponentTypes>(registry, std::get<Is>(args_tuple))... };
 
     if constexpr (sizeof...(ComponentTypes) == 1)
     {
         if (std::get<0>(componentSets) == nullptr)
-            return;
+            return false;
     }
     else
     {
         if ((... || (std::get<Is>(componentSets) == nullptr)))
-            return;
+            return false;
     }
 
     const bool inAllSets = (std::get<Is>(componentSets)->has(eid) && ...);
 
     if (inAllSets)
         func(std::get<Is>(componentSets)->get(eid)...);
+    return inAllSets;
 }
 
 template<typename Callable, typename... ComponentTypes>
-void query_components(Registry& reg, EntityId eid, Callable func, ComponentId<ComponentTypes>... cid)
+bool query_components(Registry& reg, EntityId eid, Callable func, ComponentId<ComponentTypes>... cid)
 {
-    query_components_impl(reg, eid, func, std::make_tuple(cid...), std::index_sequence_for<ComponentTypes...>{});
+    return query_components_impl(reg, eid, func, std::make_tuple(cid...), std::index_sequence_for<ComponentTypes...>{});
 }
 
 inline EntityId create_or_find_entity(Registry& reg, const char* name)
@@ -500,23 +501,23 @@ inline bool includes_entity_impl(Registry& registry, EntityId entity, const std:
 }
 
 template<typename Callable, typename... ComponentTypes, std::size_t... Is>
-inline void query_entities_impl(Registry& registry, Callable func, const std::tuple<ComponentId<ComponentTypes>...>& args_tuple,
+inline bool query_entities_impl(Registry& registry, Callable func, const std::tuple<ComponentId<ComponentTypes>...>& args_tuple,
                                 std::index_sequence<Is...>)
 {
     // If no components were requested, there's nothing to do.
     if constexpr (sizeof...(ComponentTypes) == 0)
-        return;
+        return false;
 
     std::tuple<SparseSet<std::remove_const_t<ComponentTypes>>*...> componentSets = { registry_get<ComponentTypes>(registry, std::get<Is>(args_tuple))... };
     if constexpr (sizeof...(ComponentTypes) == 1)
     {
         if (std::get<0>(componentSets) == nullptr)
-            return;
+            return false;
     }
     else
     {
         if ((... || (std::get<Is>(componentSets) == nullptr)))
-            return;
+            return false;
     }
 
     size_t minSize = std::numeric_limits<size_t>::max();
@@ -529,28 +530,31 @@ inline void query_entities_impl(Registry& registry, Callable func, const std::tu
     ), ...);
 
     if (minSize == 0)
-        return; // No entities have all components if one set is empty.
+        return false; // No entities have all components if one set is empty.
 
     // TODO: this is actually a copy which can be expensive, but we might get a better solution if we omit copying (though insert/erase will be more painful this way)
     std::vector<EntityId> entitiesToCheck = smallestSetPtr->entities;
 
+    bool res = false;
     for (EntityId entity : entitiesToCheck)
     {
         // For each entity, check if it exists in ALL the other sets.
         const bool inAllSets = (std::get<Is>(componentSets)->has(entity) && ...);
         const bool isPrefab = is_prefab(registry, entity);
 
+        res |= inAllSets && !isPrefab;
         if (inAllSets && !isPrefab)
             func(entity, std::get<Is>(componentSets)->get(entity)...);
     }
+    return res;
 }
 
 template<typename Callable, typename... ComponentTypes>
-inline void query_entities(Registry& registry, Callable func, ComponentId<ComponentTypes>... args)
+inline bool query_entities(Registry& registry, Callable func, ComponentId<ComponentTypes>... args)
 {
     // Create an index sequence for the component types
     // and call the implementation function.
-    query_entities_impl(registry, func, std::make_tuple(args...), std::index_sequence_for<ComponentTypes...>{});
+    return query_entities_impl(registry, func, std::make_tuple(args...), std::index_sequence_for<ComponentTypes...>{});
 }
 
 // ---------------------------------------------------------------------------
@@ -588,7 +592,7 @@ concept IsHashedName = std::same_as<std::remove_cvref_t<H>, HashedName>;
 
 template <typename Callable, typename... H>
     requires (sizeof...(H) > 0) && (detail::IsHashedName<H> && ...)
-inline void query_entities(Registry& reg, Callable&& func, H... names)
+inline bool query_entities(Registry& reg, Callable&& func, H... names)
 {
     using args = detail::lambda_args_t<std::decay_t<Callable>>;
     constexpr std::size_t kOffset = 1;
@@ -596,8 +600,8 @@ inline void query_entities(Registry& reg, Callable&& func, H... names)
                   "query_entities lambda must be (EntityId, comp1, ...)");
 
     const HashedName arr[sizeof...(H)] = { names... };
-    [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-        query_entities(reg, std::forward<Callable>(func),
+    return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+        return query_entities(reg, std::forward<Callable>(func),
             ComponentId<detail::comp_type_t<std::tuple_element_t<Is + kOffset, args>>>(arr[Is])...);
     }(std::make_index_sequence<sizeof...(H)>{});
 }
@@ -615,7 +619,7 @@ inline void query_component(Registry& reg, EntityId eid, Callable&& foo, H name)
 
 template <typename Callable, typename... H>
     requires (sizeof...(H) > 0) && (detail::IsHashedName<H> && ...)
-inline void query_components(Registry& reg, EntityId eid, Callable&& func, H... names)
+inline bool query_components(Registry& reg, EntityId eid, Callable&& func, H... names)
 {
     using args = detail::lambda_args_t<std::decay_t<Callable>>;
     constexpr std::size_t kOffset = 0;
@@ -623,8 +627,8 @@ inline void query_components(Registry& reg, EntityId eid, Callable&& func, H... 
                   "query_components lambda must be (comp1, comp2, ...)");
 
     const HashedName arr[sizeof...(H)] = { names... };
-    [&]<std::size_t... Is>(std::index_sequence<Is...>) {
-        query_components(reg, eid, std::forward<Callable>(func),
+    return [&]<std::size_t... Is>(std::index_sequence<Is...>) {
+        return query_components(reg, eid, std::forward<Callable>(func),
             ComponentId<detail::comp_type_t<std::tuple_element_t<Is + kOffset, args>>>(arr[Is])...);
     }(std::make_index_sequence<sizeof...(H)>{});
 }

@@ -22,7 +22,7 @@ template<typename ComponentType, typename Callable>
 void query_component(Registry& reg, EntityId eid, Callable foo, ComponentId<ComponentType> cid);
 
 template<typename Callable, typename... ComponentTypes>
-void query_components(Registry& reg, EntityId eid, Callable foo, ComponentId<ComponentTypes>... cid);
+bool query_components(Registry& reg, EntityId eid, Callable foo, ComponentId<ComponentTypes>... cid);
 
 EntityId create_or_find_entity(Registry& reg, const char* name);
 EntityId create_entity(Registry& reg, const char* name = nullptr);
@@ -44,7 +44,7 @@ template<typename ComponentType>
 void del_component(Registry& reg, EntityId eid, ComponentId<ComponentType> cid);
 
 template<typename Callable, typename... ComponentTypes>
-void query_entities(Registry& registry, Callable func, ComponentId<ComponentTypes>... args);
+bool query_entities(Registry& registry, Callable func, ComponentId<ComponentTypes>... args);
 
 template<typename Callable, typename... ComponentTypes>
 void reg_system(Registry& reg, Callable func, ComponentId<ComponentTypes>... args);
